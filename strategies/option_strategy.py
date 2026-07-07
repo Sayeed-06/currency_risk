@@ -19,10 +19,10 @@ USD_RATE = 0.045  # US Fed Funds Rate ~4.5%
 
 class OptionStrategy(HedgeStrategy):
     """
-    Strategy C — FX Put Option Hedge (Garman-Kohlhagen).
+    Strategy C — FX Option Hedge (Garman-Kohlhagen).
 
-    An ATM put option is purchased at inception, protecting against
-    downside FX moves while preserving full upside.
+    Put Option on local currency (implemented financially as a Call Option on the 
+    USD base currency to protect against local currency depreciation).
 
     Cost: option premium (computed via Garman-Kohlhagen model)
     Risk: downside protected; upside retained net of premium
@@ -44,7 +44,8 @@ class OptionStrategy(HedgeStrategy):
         S = investment.entry_spot
         F = investment.entry_forward
         if F > 0 and S > 0:
-            rf = (1 + self.domestic_rate) * (S / F) - 1
+            import math
+            rf = self.domestic_rate + (math.log(F / S) / self.maturity)
             # Sanity bounds: if IRP gives unreasonable value, fall back to defaults
             if 0.0 <= rf <= 0.30:
                 return rf
@@ -126,8 +127,10 @@ class OptionStrategy(HedgeStrategy):
         # 4. Option payoff at valuation date
         payoff = self._option_payoff(strike, exit_spot, investment.local_currency_amount)
 
-        # 5. Ending value = unhedged value + option payoff - premium
-        ending_value = unhedged_value + payoff - total_premium_usd
+        # 5. Ending value = unhedged value + option payoff - compounded premium
+        import math
+        compounded_premium_usd = total_premium_usd * math.exp(self.domestic_rate * self.maturity)
+        ending_value = unhedged_value + payoff - compounded_premium_usd
 
         initial_value = investment.entry_usd_value()
         pnl = ending_value - initial_value

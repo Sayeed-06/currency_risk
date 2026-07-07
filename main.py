@@ -20,7 +20,7 @@ from risk.risk_engine import RiskEngine
 from visualization.chart_engine import ChartEngine
 from reports.recommendation_engine import RecommendationEngine
 from reports.report_generator import ReportGenerator
-
+from reports.export_results import ExportEngine
 
 def main():
     print("="*60)
@@ -134,7 +134,7 @@ def main():
 
     # 8. Generate Recommendation & Final HTML Report
     print("\n[8/8] Generating Recommendation & Final Report...")
-    rec_engine = RecommendationEngine(risk_metrics, hedge_costs)
+    rec_engine = RecommendationEngine(risk_metrics, hedge_costs, sens_stats)
     recommendation = rec_engine.generate()
     
     report_gen = ReportGenerator("reports/fx_hedging_report.html")
@@ -150,6 +150,28 @@ def main():
     print("="*60)
     print("✅ SUCCESS")
     print(f"HTML Report generated at: {os.path.abspath(report_path)}")
+    
+    # 9. Run Final Export Deliverables
+    print("\n[9/9] Generating Excel and PowerPoint Deliverables...")
+    results = {
+        "risk_metrics": risk_metrics,
+        "hedge_costs": hedge_costs,
+        "recommendation": recommendation,
+        "total_investment": total_usd,
+        "sensitivity_df": sens_df,
+        "sensitivity_stats": sens_stats,
+        "portfolio": portfolio,
+        "strategies": strategies
+    }
+    exporter = ExportEngine(results)
+    
+    excel_path = "reports/Barclays_FX_Analysis.xlsx"
+    exporter.export_excel(excel_path)
+    print(f"Excel Workbook generated at: {os.path.abspath(excel_path)}")
+    
+    ppt_path = "reports/Barclays_Executive_Summary.pptx"
+    exporter.export_ppt(ppt_path)
+    print(f"PowerPoint Summary generated at: {os.path.abspath(ppt_path)}")
     print("="*60)
 
 

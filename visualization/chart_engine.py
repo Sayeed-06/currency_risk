@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.gridspec import GridSpec
 from scipy.stats import gaussian_kde
+import seaborn as sns
 
 
 # ─── Colour palette ────────────────────────────────────────────────────────────
@@ -409,6 +410,112 @@ class ChartEngine:
         fig.tight_layout()
         return _save(fig, self.output_dir, "11_sensitivity_rolling.png")
 
+    # ─── New Charts ─────────────────────────────────────────────────────────
+
+    def plot_drawdown(self, ts_df: pd.DataFrame) -> str:
+        fig, ax = plt.subplots(figsize=(12, 6))
+        ax.set_title("Strategy Drawdowns Over Time", fontsize=16, fontweight="bold", pad=15)
+
+        # Calculate peak portfolio value up to each point
+        rolling_max = ts_df.cummax()
+        drawdown = (ts_df / rolling_max) - 1.0
+
+        for col in drawdown.columns:
+            ax.plot(drawdown.index, drawdown[col] * 100, label=self._label(col), color=self._color(col), linewidth=2)
+            ax.fill_between(drawdown.index, drawdown[col] * 100, 0, color=self._color(col), alpha=0.1)
+
+        ax.set_ylabel("Drawdown (%)", fontsize=11)
+        ax.set_xlabel("Date", fontsize=11)
+        ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:.1f}%"))
+        ax.axhline(0, color="#888", linestyle="--", linewidth=1)
+        ax.legend(loc="best", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        fig.tight_layout()
+        return _save(fig, self.output_dir, "12_drawdown.png")
+
+    def plot_monthly_heatmap(self, ts_df: pd.DataFrame) -> str:
+        # Calculate daily returns
+        daily_returns = ts_df.pct_change().dropna()
+        
+        # Resample to monthly returns correctly (chaining daily returns is (1+R).prod() - 1)
+        monthly_returns = (1 + daily_returns).resample('ME').prod() - 1
+        
+        # We'll plot a heatmap for the NoHedgeStrategy as a proxy, or average of all
+        # Let's plot for NoHedgeStrategy, ForwardStrategy, OptionStrategy as subplots
+        n_strats = len(ts_df.columns)
+        fig, axes = plt.subplots(1, n_strats, figsize=(18, 5))
+        if n_strats == 1:
+            axes = [axes]
+            
+        fig.suptitle("Monthly Return Heatmaps (%)", fontsize=16, fontweight="bold", y=1.05)
+        
+        for ax, col in zip(axes, ts_df.columns):
+            ret = monthly_returns[[col]].copy()
+            ret['Year'] = ret.index.year
+            ret['Month'] = ret.index.strftime('%b')
+            
+            # Pivot table to get years as rows and months as columns
+            pivot = ret.pivot_table(values=col, index='Year', columns='Month', aggfunc='sum') * 100
+            
+            # Order columns correctly
+            months_order = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+            cols_to_use = [m for m in months_order if m in pivot.columns]
+            if not cols_to_use:
+                continue
+            pivot = pivot[cols_to_use]
+            
+            sns.heatmap(pivot, annot=True, fmt=".1f", cmap="RdYlGn", center=0, 
+                        ax=ax, cbar_kws={'label': 'Return (%)'}, linewidths=0.5,
+                        annot_kws={"size": 9})
+            ax.set_title(self._label(col), fontsize=12, fontweight="bold")
+            ax.set_xlabel("")
+            ax.set_ylabel("Year")
+            
+        fig.tight_layout()
+        return _save(fig, self.output_dir, "13_monthly_heatmap.png")
+
+    def plot_rolling_metrics(self, ts_df: pd.DataFrame, window: int = 30) -> str:
+        daily_returns = ts_df.pct_change().dropna()
+        # Annualized rolling volatility
+        rolling_vol = daily_returns.rolling(window=window).std() * np.sqrt(252) * 100
+        
+        fig, ax = plt.subplots(figsize=(12, 6))
+        ax.set_title(f"Rolling {window}-Day Annualised Volatility (%)", fontsize=16, fontweight="bold", pad=15)
+
+        for col in rolling_vol.columns:
+            ax.plot(rolling_vol.index, rolling_vol[col], label=self._label(col), color=self._color(col), linewidth=2)
+
+        ax.set_ylabel("Volatility (%)", fontsize=11)
+        ax.set_xlabel("Date", fontsize=11)
+        ax.legend(loc="best", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        fig.tight_layout()
+        return _save(fig, self.output_dir, "14_rolling_volatility.png")
+
+    def plot_correlation_heatmap(self, ts_df: pd.DataFrame) -> str:
+        daily_returns = ts_df.pct_change().dropna()
+        
+        # Calculate correlation matrix
+        corr = daily_returns.corr()
+        
+        fig, ax = plt.subplots(figsize=(8, 6))
+        ax.set_title("Strategy Return Correlations", fontsize=16, fontweight="bold", pad=15)
+        
+        # Rename columns/index to human-readable names
+        labels = [self._label(c) for c in corr.columns]
+        corr.index = labels
+        corr.columns = labels
+        
+        sns.heatmap(corr, annot=True, fmt=".2f", cmap="coolwarm", center=0,
+                    vmin=-1, vmax=1, ax=ax, linewidths=1,
+                    annot_kws={"size": 12, "weight": "bold"})
+                    
+        # Rotate y-axis labels for better readability
+        plt.setp(ax.get_yticklabels(), rotation=0)
+        
+        fig.tight_layout()
+        return _save(fig, self.output_dir, "15_correlation_heatmap.png")
+
     def generate_all(
         self,
         ts_df: pd.DataFrame,
@@ -437,4 +544,12 @@ class ChartEngine:
         paths["risk_return_scatter"]   = self.plot_risk_return_scatter(risk_metrics)
         print("  Generating Chart 8: Comparison Table...")
         paths["comparison_table"]      = self.plot_comparison_table(risk_metrics, hedge_costs)
+        print("  Generating Chart 12: Drawdown...")
+        paths["drawdown"]              = self.plot_drawdown(ts_df)
+        print("  Generating Chart 13: Monthly Heatmap...")
+        paths["monthly_heatmap"]       = self.plot_monthly_heatmap(ts_df)
+        print("  Generating Chart 14: Rolling Volatility...")
+        paths["rolling_volatility"]    = self.plot_rolling_metrics(ts_df)
+        print("  Generating Chart 15: Correlation Heatmap...")
+        paths["correlation_heatmap"]   = self.plot_correlation_heatmap(ts_df)
         return paths
